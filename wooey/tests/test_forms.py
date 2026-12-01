@@ -323,6 +323,23 @@ class FormTestCase(
         self.assertFalse(form.is_valid())
         self.assertIn(file_slug, form.errors)
 
+    def test_validate_form_rejects_output_path_escape(self):
+        script_version = self.translate_script
+        output_slug = test_utils.get_subparser_form_slug(script_version, "out")
+        form = utils.get_master_form(script_version=script_version)
+        qdict = self.get_mvdict(
+            {
+                output_slug: ["../outside.txt"],
+                "wooey_type": [script_version.pk],
+                "job_name": ["unsafe output"],
+            }
+        )
+
+        utils.validate_form(form=form, data=qdict)
+
+        self.assertFalse(form.is_valid())
+        self.assertIn(output_slug, form.errors)
+
     def test_validate_form_rejects_unauthorized_file_reference(self):
         script_version = self.choice_script
         file_slug = test_utils.get_subparser_form_slug(

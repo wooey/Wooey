@@ -341,7 +341,7 @@ class FormTestCase(
         self.assertFalse(form.is_valid())
         self.assertIn(output_slug, form.errors)
 
-    def test_output_validator_is_a_standard_field_validator(self):
+    def test_output_path_validator(self):
         script_version = self.translate_script
         output_slug = test_utils.get_subparser_form_slug(script_version, "out")
         field = utils.get_master_form(script_version=script_version).fields[output_slug]

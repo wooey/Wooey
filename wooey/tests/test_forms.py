@@ -1,6 +1,7 @@
 import os
 
 from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import ValidationError
 from django.test import TransactionTestCase
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils.datastructures import MultiValueDict
@@ -322,6 +323,58 @@ class FormTestCase(
 
         self.assertFalse(form.is_valid())
         self.assertIn(file_slug, form.errors)
+
+    def test_validate_form_rejects_output_path_escape(self):
+        script_version = self.translate_script
+        output_slug = test_utils.get_subparser_form_slug(script_version, "out")
+        form = utils.get_master_form(script_version=script_version)
+        qdict = self.get_mvdict(
+            {
+                output_slug: ["../outside.txt"],
+                "wooey_type": [script_version.pk],
+                "job_name": ["unsafe output"],
+            }
+        )
+
+        utils.validate_form(form=form, data=qdict)
+
+        self.assertFalse(form.is_valid())
+        self.assertIn(output_slug, form.errors)
+
+    def test_output_path_validator(self):
+        script_version = self.translate_script
+        output_slug = test_utils.get_subparser_form_slug(script_version, "out")
+        field = utils.get_master_form(script_version=script_version).fields[output_slug]
+        self.assertIn(utils.validate_user_output_path, field.validators)
+
+        nested_path = "reports/annual/summary.txt"
+        self.assertEqual(field.clean(nested_path), nested_path)
+        for value in (r"..\outside.txt", r"C:\outside.txt", r"C:outside.txt"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    field.clean(value)
+
+    def test_output_validator_runs_for_each_repeated_value(self):
+        script_version = self.translate_script
+        output_param = ScriptParameter.objects.get(
+            script_version=script_version, slug="out"
+        )
+        output_param.choice_limit = "2"
+        output_param.save(update_fields=["choice_limit"])
+        output_slug = test_utils.get_subparser_form_slug(script_version, "out")
+        form = utils.get_master_form(script_version=script_version)
+        qdict = self.get_mvdict(
+            {
+                output_slug: ["reports/annual/summary.txt", "../outside.txt"],
+                "wooey_type": [script_version.pk],
+                "job_name": ["unsafe repeated output"],
+            }
+        )
+
+        utils.validate_form(form=form, data=qdict)
+
+        self.assertFalse(form.is_valid())
+        self.assertIn(output_slug, form.errors)
 
     def test_validate_form_rejects_unauthorized_file_reference(self):
         script_version = self.choice_script

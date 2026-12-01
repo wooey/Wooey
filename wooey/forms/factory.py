@@ -111,6 +111,7 @@ class WooeyFormFactory(object):
         :return: a field class
         """
         form_field = param.form_field
+        is_output_file = form_field == "FileField" and param.is_output
         widget_data_dict = {}
         appender_data_dict = {}
         widget_init = {}
@@ -173,6 +174,10 @@ class WooeyFormFactory(object):
         field_kwargs["initial"] = initial
         field = getattr(forms, form_field)
 
+        if is_output_file:
+            field_kwargs.setdefault("validators", []).append(
+                utils.validate_user_output_path
+            )
         if "widget" in field_kwargs:
             field_kwargs["widget"] = field_kwargs["widget"](**widget_init)
 

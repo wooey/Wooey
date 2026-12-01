@@ -3,6 +3,7 @@ from __future__ import absolute_import
 import errno
 import filetype
 import json
+import ntpath
 import os
 import posixpath
 import re
@@ -54,6 +55,25 @@ def ensure_list(value):
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
+
+
+def validate_user_output_path(value):
+    if value is None:
+        return value
+    if not isinstance(value, str) or "\x00" in value:
+        raise ValidationError(_("Invalid output file path."))
+
+    value = value.strip()
+    if not value:
+        return value
+
+    if ntpath.splitdrive(value)[0] or ntpath.isabs(value):
+        raise ValidationError(_("Invalid output file path."))
+    try:
+        validate_file_name(value, allow_relative_path=True)
+    except SuspiciousFileOperation as exc:
+        raise ValidationError(_("Invalid output file path.")) from exc
+    return value
 
 
 def flatten(value):

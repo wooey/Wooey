@@ -32,6 +32,8 @@ dist: clean ## builds source and wheel package
 	ls -l dist
 
 release/major release/minor release/patch release/rc:
+	git checkout master
+	git pull
 	bumpversion bump $(@F)
 	git push
 	git push --tags

@@ -142,6 +142,37 @@ class CeleryViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
                 self.assertFalse(load_JSON_dict(response.content)["valid"])
         self.assertEqual(models.WooeyJob.objects.count(), 1)
 
+    def test_owner_can_stop_and_delete_jobs_after_script_deactivation(self):
+        script_version = self.translate_script
+        running_job = factories.generate_job(script_version)
+        running_job.user = self.user
+        running_job.status = models.WooeyJob.RUNNING
+        running_job.celery_id = "running-task-id"
+        running_job.save()
+        completed_job = factories.generate_job(script_version)
+        completed_job.user = self.user
+        completed_job.status = models.WooeyJob.COMPLETED
+        completed_job.save()
+
+        script_version.script.is_active = False
+        script_version.script.save(update_fields=["is_active"])
+
+        with mock.patch.object(wooey_celery.celery_app.control, "revoke"):
+            stop_response = self._stop_command(running_job)
+        delete_request = self.factory.post(
+            reverse("wooey:celery_task_command"),
+            {"celery-command": "delete", "job-id": completed_job.pk},
+        )
+        delete_request.user = self.user
+        delete_response = wooey_celery.celery_task_command(delete_request)
+
+        self.assertTrue(load_JSON_dict(stop_response.content)["valid"])
+        self.assertTrue(load_JSON_dict(delete_response.content)["valid"])
+        running_job.refresh_from_db()
+        completed_job.refresh_from_db()
+        self.assertEqual(running_job.status, models.WooeyJob.REVOKED)
+        self.assertEqual(completed_job.status, models.WooeyJob.DELETED)
+
     def test_anonymous_cannot_resubmit_or_rerun_job_after_script_deactivation(self):
         script_version = self.translate_script
         script_version.script.is_active = False

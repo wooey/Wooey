@@ -799,7 +799,7 @@ def add_wooey_script(
     }
 
 
-def valid_user(obj, user):
+def valid_user(obj, user, require_active=True):
     ret = {"valid": False, "error": "", "display": ""}
     from ..models import Script
 
@@ -807,7 +807,7 @@ def valid_user(obj, user):
 
     if wooey_settings.WOOEY_ALLOW_ANONYMOUS or user.is_authenticated:
         if isinstance(obj, Script):
-            if not obj.is_active:
+            if require_active and not obj.is_active:
                 ret["error"] = _("This script is inactive")
                 ret["display"] = (
                     "disabled" if wooey_settings.WOOEY_SHOW_LOCKED_SCRIPTS else "hide"
@@ -824,9 +824,9 @@ def valid_user(obj, user):
             ret["valid"] = True
         elif groups:
             ret["error"] = _("You are not permitted to use this script")
-        if not groups and obj.is_active:
+        if not groups and (obj.is_active or not require_active):
             ret["valid"] = True
-        if obj.is_active:
+        if obj.is_active or not require_active:
             if set(list(user.groups.all())) & set(list(groups)):
                 ret["valid"] = True
     ret["display"] = "disabled" if wooey_settings.WOOEY_SHOW_LOCKED_SCRIPTS else "hide"

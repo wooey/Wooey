@@ -673,9 +673,7 @@ class WooeyViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
         script_version = self.without_args
         script_version.script.is_active = False
         script_version.script.save(update_fields=["is_active"])
-        url = reverse(
-            "wooey:wooey_script", kwargs={"slug": script_version.script.slug}
-        )
+        url = reverse("wooey:wooey_script", kwargs={"slug": script_version.script.slug})
         data = {
             "job_name": "deactivated script",
             "wooey_type": script_version.pk,
@@ -695,9 +693,7 @@ class WooeyViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
         script_version.is_active = False
         script_version.save(update_fields=["is_active"])
         self.assertTrue(script_version.script.is_active)
-        url = reverse(
-            "wooey:wooey_script", kwargs={"slug": script_version.script.slug}
-        )
+        url = reverse("wooey:wooey_script", kwargs={"slug": script_version.script.slug})
         data = {
             "job_name": "deactivated script version",
             "wooey_type": script_version.pk,
@@ -746,10 +742,12 @@ class WooeyViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
             "job_name": "version from another script",
             "wooey_type": submitted_version.pk,
             "wooey_parser": submitted_version.scriptparser_set.first().pk,
-            test_utils.get_subparser_form_slug(submitted_version, "link"):
-                "https://example.test",
-            test_utils.get_subparser_form_slug(submitted_version, "name"):
-                "foreign-script",
+            test_utils.get_subparser_form_slug(
+                submitted_version, "link"
+            ): "https://example.test",
+            test_utils.get_subparser_form_slug(
+                submitted_version, "name"
+            ): "foreign-script",
         }
 
         self.client.force_login(self.user)

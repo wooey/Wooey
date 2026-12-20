@@ -3,6 +3,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from django.core.exceptions import ValidationError
 from django.test import TestCase, TransactionTestCase
 
 from ..backend import utils
@@ -16,6 +17,22 @@ from . import (
 
 
 class TestUtils(mixins.ScriptFactoryMixin, mixins.FileMixin, TransactionTestCase):
+    def test_cannot_create_job_for_inactive_script_group(self):
+        script_version = self.translate_script
+        script_group = script_version.script.script_group
+        script_group.is_active = False
+        script_group.save(update_fields=["is_active"])
+
+        with self.assertRaises(ValidationError):
+            utils.create_wooey_job(script_version_pk=script_version.pk)
+
+    def test_script_without_assigned_group_remains_executable(self):
+        script_version = self.translate_script
+        script_version.script.script_group = None
+        script_version.script.save(update_fields=["script_group"])
+
+        self.assertTrue(script_version.is_executable)
+
     def test_sanitize_name(self):
         assert (utils.sanitize_name("abc")) == "abc"
         assert (utils.sanitize_name("ab c")) == "ab_c"
@@ -33,6 +50,12 @@ class TestUtils(mixins.ScriptFactoryMixin, mixins.FileMixin, TransactionTestCase
         script = script_version.script
         d = utils.valid_user(script, user)
         self.assertTrue(d["valid"])
+        script.is_active = False
+        script.save(update_fields=["is_active"])
+        d = utils.valid_user(script, user)
+        self.assertFalse(d["valid"])
+        script.is_active = True
+        script.save(update_fields=["is_active"])
         wooey_settings.WOOEY_ALLOW_ANONYMOUS = False
         d = utils.valid_user(script, user)
         self.assertFalse(d["valid"])

@@ -122,6 +122,51 @@ class TestGetLatestScript(mixins.FileMixin, mixins.ScriptTearDown, TestCase):
 
 
 class TestQueueScriptJob(mixins.ScriptFactoryMixin, TestCase):
+    def test_queued_job_for_deactivated_script_is_not_executed(self):
+        job = factories.generate_job(self.translate_script)
+        task_id = "queued-task-id"
+        WooeyJob.objects.filter(pk=job.pk).update(
+            status=WooeyJob.QUEUED,
+            celery_id=task_id,
+        )
+        job.script_version.script.is_active = False
+        job.script_version.script.save(update_fields=["is_active"])
+
+        with mock.patch("wooey.tasks.run_and_stream_command") as run_mock:
+            result = submit_script.apply(
+                kwargs={"wooey_job": job.pk},
+                task_id=task_id,
+            )
+
+        run_mock.assert_not_called()
+        self.assertEqual(result.state, states.SUCCESS)
+        job.refresh_from_db()
+        self.assertEqual(job.status, WooeyJob.ERROR)
+        self.assertIn("inactive script", job.stderr)
+
+    def test_queued_job_for_inactive_script_group_is_not_executed(self):
+        job = factories.generate_job(self.translate_script)
+        task_id = "queued-task-id"
+        WooeyJob.objects.filter(pk=job.pk).update(
+            status=WooeyJob.QUEUED,
+            celery_id=task_id,
+        )
+        script_group = job.script_version.script.script_group
+        script_group.is_active = False
+        script_group.save(update_fields=["is_active"])
+
+        with mock.patch("wooey.tasks.run_and_stream_command") as run_mock:
+            result = submit_script.apply(
+                kwargs={"wooey_job": job.pk},
+                task_id=task_id,
+            )
+
+        run_mock.assert_not_called()
+        self.assertEqual(result.state, states.SUCCESS)
+        job.refresh_from_db()
+        self.assertEqual(job.status, WooeyJob.ERROR)
+        self.assertIn("inactive script", job.stderr)
+
     def test_stale_task_signal_does_not_complete_newer_submission(self):
         job = factories.generate_job(self.translate_script)
         WooeyJob.objects.filter(pk=job.pk).update(

@@ -4,6 +4,7 @@ import os
 import shlex
 from itertools import groupby
 
+from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 from django.utils.encoding import force_str
 from django.utils.translation import gettext_lazy as _
@@ -374,7 +375,9 @@ def submit_script(request, slug=None):
     version = data["version"]
     iteration = data["iteration"]
     command = data["command"]
-    qs = models.ScriptVersion.objects.filter(script__slug=slug, is_active=True)
+    qs = models.ScriptVersion.objects.filter(
+        script__slug=slug, script__is_active=True, is_active=True
+    )
     if not version and not iteration:
         qs = qs.filter(default_version=True)
     else:
@@ -447,13 +450,22 @@ def submit_script(request, slug=None):
     utils.validate_form(form=form, data=wooey_form_data, files=files, user=request.user)
 
     if not form.errors:
-        job = utils.create_wooey_job(
-            script_parser_pk=subparser_id,
-            script_version_pk=script_version.id,
-            user=request.user,
-            data=form.cleaned_data,
-        )
-        job.submit_to_celery()
+        job = None
+        try:
+            job = utils.create_wooey_job(
+                script_parser_pk=subparser_id,
+                script_version_pk=script_version.id,
+                user=request.user,
+                data=form.cleaned_data,
+            )
+            job.submit_to_celery()
+        except ValidationError as exc:
+            if job is not None:
+                job.delete()
+            return JsonResponse(
+                {"valid": False, "errors": {"script": [force_str(exc)]}},
+                status=400,
+            )
         return JsonResponse({"valid": True, "job_id": job.id})
     return JsonResponse({"valid": False, "errors": form.errors}, status=400)
 

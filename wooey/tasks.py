@@ -307,7 +307,23 @@ def submit_script(task, **kwargs):
     job.update_realtime(delete=True)
     stdout, stderr = "", ""
 
+    def fail_if_script_inactive():
+        if job.script_version.is_executable:
+            return None
+        message = str(_("Cannot execute an inactive script, version, or script group."))
+        updated = WooeyJob.objects.filter(
+            pk=job_id,
+            celery_id=task_id,
+            status=WooeyJob.RUNNING,
+        ).update(status=WooeyJob.ERROR, stderr=message)
+        if updated:
+            job.update_realtime(stderr=message)
+        return message
+
     try:
+        inactive_message = fail_if_script_inactive()
+        if inactive_message is not None:
+            return (stdout, inactive_message)
         virtual_environment = job.script_version.script.virtual_environment
         if virtual_environment:
             venv_executable, stdout, stderr, return_code = setup_venv(
@@ -341,6 +357,10 @@ def submit_script(task, **kwargs):
         # make sure we have the script, otherwise download it. This can happen if we have an ephemeral file system or are
         # executing jobs on a worker node.
         get_latest_script(job.script_version)
+
+        inactive_message = fail_if_script_inactive()
+        if inactive_message is not None:
+            return (stdout, inactive_message)
 
         stdout, stderr, return_code = run_and_stream_command(
             command, abscwd, job, stdout, stderr

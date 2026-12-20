@@ -3,7 +3,7 @@ from collections import defaultdict
 
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404, JsonResponse
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -143,8 +143,22 @@ class WooeyScriptBase(DetailView):
                 },
             }
 
+        version_pk = int(post["wooey_type"])
+        script_version = ScriptVersion.objects.filter(
+            pk=version_pk, script__slug=self.kwargs.get("slug")
+        ).first()
+        if script_version is None:
+            return {
+                "valid": False,
+                "errors": {
+                    "__all__": [
+                        force_str(_("The selected script version was not found."))
+                    ]
+                },
+            }
+
         form = utils.get_master_form(
-            pk=int(post["wooey_type"]), parser=int(post.get("wooey_parser", 0))
+            pk=version_pk, parser=int(post.get("wooey_parser", 0))
         )
         utils.validate_form(
             form=form, data=post, files=request.FILES, user=request.user
@@ -153,16 +167,37 @@ class WooeyScriptBase(DetailView):
         if not form.errors:
             version_pk = form.cleaned_data.get("wooey_type")
             parser_pk = form.cleaned_data.get("wooey_parser")
-            script_version = ScriptVersion.objects.get(pk=version_pk)
+            if not script_version.is_executable:
+                return {
+                    "valid": False,
+                    "errors": {
+                        "__all__": [
+                            force_str(
+                                _(
+                                    "Cannot execute an inactive script, version, or script group."
+                                )
+                            )
+                        ]
+                    },
+                }
             valid = utils.valid_user(script_version.script, request.user).get("valid")
             if valid:
-                job = utils.create_wooey_job(
-                    script_parser_pk=parser_pk,
-                    script_version_pk=version_pk,
-                    user=user,
-                    data=form.cleaned_data,
-                )
-                job.submit_to_celery()
+                job = None
+                try:
+                    job = utils.create_wooey_job(
+                        script_parser_pk=parser_pk,
+                        script_version_pk=version_pk,
+                        user=user,
+                        data=form.cleaned_data,
+                    )
+                    job.submit_to_celery()
+                except ValidationError as exc:
+                    if job is not None:
+                        job.delete()
+                    return {
+                        "valid": False,
+                        "errors": {"__all__": [force_str(exc)]},
+                    }
                 return {"valid": True, "job_id": job.id}
 
             return {

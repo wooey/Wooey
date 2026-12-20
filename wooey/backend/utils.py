@@ -266,6 +266,10 @@ def create_wooey_job(
     script_version = ScriptVersion.objects.select_related("script").get(
         pk=script_version_pk
     )
+    if not script_version.is_executable:
+        raise ValidationError(
+            _("Cannot execute an inactive script, version, or script group.")
+        )
     if script_parser_pk is None:
         script_parsers = list(script_version.scriptparser_set.all())
         if len(script_parsers) == 1:
@@ -803,6 +807,12 @@ def valid_user(obj, user):
 
     if wooey_settings.WOOEY_ALLOW_ANONYMOUS or user.is_authenticated:
         if isinstance(obj, Script):
+            if not obj.is_active:
+                ret["error"] = _("This script is inactive")
+                ret["display"] = (
+                    "disabled" if wooey_settings.WOOEY_SHOW_LOCKED_SCRIPTS else "hide"
+                )
+                return ret
             from itertools import chain
 
             groups = list(chain(groups, obj.script_group.user_groups.all()))

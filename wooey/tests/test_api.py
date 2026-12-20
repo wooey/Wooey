@@ -616,6 +616,56 @@ class TestVirtualEnvironmentManagementApi(ApiTestMixin, TransactionTestCase):
 class TestScriptSubmission(
     mixins.ScriptFactoryMixin, ApiTestMixin, TransactionTestCase
 ):
+    def test_inactive_script_group_cannot_be_submitted(self):
+        script_version = self.version1_script
+        access_group = Group.objects.create(name="inactive script group members")
+        script_version.script.script_group.user_groups.add(access_group)
+        self.api_key.profile.user.groups.add(access_group)
+        script_version.script.script_group.is_active = False
+        script_version.script.script_group.save(update_fields=["is_active"])
+        payload = {
+            "job_name": "test",
+            "iteration": 1,
+            "command": "--one 1",
+        }
+
+        response = self.client.post(
+            reverse(
+                "wooey:api_submit_script",
+                kwargs={"slug": script_version.script.slug},
+            ),
+            data=payload,
+        )
+
+        self.assertFalse(response.json()["valid"])
+        self.assertEqual(WooeyJob.objects.count(), 0)
+
+    def test_deactivated_script_cannot_be_submitted_as_json_or_form(self):
+        script_version = self.version1_script
+        script_version.script.is_active = False
+        script_version.script.save(update_fields=["is_active"])
+        payload = {
+            "job_name": "test",
+            "version": script_version.script_version,
+            "iteration": script_version.script_iteration,
+            "command": "--one 1",
+        }
+        url = reverse(
+            "wooey:api_submit_script", kwargs={"slug": script_version.script.slug}
+        )
+
+        for content_type in ("application/json", "application/x-www-form-urlencoded"):
+            with self.subTest(content_type=content_type):
+                if content_type == "application/json":
+                    response = self.client.post(
+                        url, data=json.dumps(payload), content_type=content_type
+                    )
+                else:
+                    response = self.client.post(url, data=payload)
+
+                self.assertFalse(response.json()["valid"])
+        self.assertEqual(WooeyJob.objects.count(), 0)
+
     def test_disabled_version_cannot_be_submitted(self):
         self.make_staff()
         self.version1_script.is_active = False

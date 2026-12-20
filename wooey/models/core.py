@@ -11,7 +11,7 @@ from celery import states
 from django.conf import settings
 from django.contrib.auth.models import Group, User
 from django.core.cache import caches as django_cache
-from django.core.exceptions import SuspiciousFileOperation
+from django.core.exceptions import SuspiciousFileOperation, ValidationError
 from django.db import models, transaction
 from django.urls import reverse
 from django.utils import timezone
@@ -183,6 +183,20 @@ class ScriptVersion(models.Model):
         verbose_name_plural = _("script versions")
         get_latest_by = "-created_date"
 
+    @property
+    def is_executable(self):
+        """Whether this version, its script, and its assigned group are enabled."""
+        return (
+            type(self)
+            .objects.filter(
+                pk=self.pk,
+                is_active=True,
+                script__is_active=True,
+            )
+            .exclude(script__script_group__is_active=False)
+            .exists()
+        )
+
     def __str__(self):
         return "{}({}: {})".format(
             self.script.script_name, self.script_version, self.script_iteration
@@ -285,6 +299,11 @@ class WooeyJob(models.Model):
         )
 
     def submit_to_celery(self, **kwargs):
+        if not self.script_version.is_executable:
+            raise ValidationError(
+                _("Cannot execute an inactive script, version, or script group.")
+            )
+
         if kwargs.get("resubmit"):
             params = self.get_parameters()
             user = kwargs.get("user")

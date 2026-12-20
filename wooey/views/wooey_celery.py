@@ -131,6 +131,8 @@ def celery_task_command(request):
     response = {
         "valid": False,
     }
+    if command in ("resubmit", "rerun") and not job.script_version.is_executable:
+        return JsonResponse(response)
     valid = valid_user(job.script_version.script, request.user)
     if valid["valid"]:
         user = request.user if request.user.is_authenticated else None

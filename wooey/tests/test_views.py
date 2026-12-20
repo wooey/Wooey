@@ -122,6 +122,51 @@ class CeleryViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
             d = response.content.decode("utf-8")
             self.assertTrue(json.loads(d).get("valid"))
 
+    def test_deactivated_script_cannot_be_resubmitted_or_rerun(self):
+        script_version = self.translate_script
+        job = factories.generate_job(script_version)
+        job.user = self.user
+        job.save()
+        script_version.script.is_active = False
+        script_version.script.save(update_fields=["is_active"])
+
+        for command in ("resubmit", "rerun"):
+            with self.subTest(command=command):
+                request = self.factory.post(
+                    reverse("wooey:celery_task_command"),
+                    {"celery-command": command, "job-id": job.pk},
+                )
+                request.user = self.user
+                response = wooey_celery.celery_task_command(request)
+
+                self.assertFalse(load_JSON_dict(response.content)["valid"])
+        self.assertEqual(models.WooeyJob.objects.count(), 1)
+
+    def test_anonymous_cannot_resubmit_or_rerun_job_after_script_deactivation(self):
+        script_version = self.translate_script
+        script_version.script.is_active = False
+        script_version.script.save(update_fields=["is_active"])
+
+        for command in ("resubmit", "rerun"):
+            with self.subTest(command=command):
+                job = factories.generate_job(script_version)
+                job.save()
+                initial_count = models.WooeyJob.objects.count()
+                initial_status = job.status
+                request = self.factory.post(
+                    reverse("wooey:celery_task_command"),
+                    {"celery-command": command, "job-id": job.pk},
+                )
+                request.user = AnonymousUser()
+
+                response = wooey_celery.celery_task_command(request)
+
+                valid = load_JSON_dict(response.content)["valid"]
+                self.assertEqual(models.WooeyJob.objects.count(), initial_count)
+                job.refresh_from_db()
+                self.assertEqual(job.status, initial_status)
+                self.assertFalse(valid)
+
     def _stop_command(self, job):
         request = self.factory.post(
             reverse("wooey:celery_task_command"),
@@ -560,7 +605,7 @@ class WooeyViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
             filecount += len(v)
         request = self.factory.post(url, data=data)
         request.user = self.user
-        response = self.json_view_func(request)
+        response = self.json_view_func(request, slug=script.slug)
         d = load_JSON_dict(response.content)
         self.assertTrue(d["valid"], d)
         self.assertEqual(
@@ -579,7 +624,7 @@ class WooeyViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
         data["multiple_file_choices"] = files
         request = self.factory.post(url, data=data)
         request.user = self.user
-        response = self.json_view_func(request)
+        response = self.json_view_func(request, slug=script.slug)
         self.assertEqual(response.status_code, 200)
         d = load_JSON_dict(response.content)
         self.assertTrue(d["valid"], d)
@@ -592,6 +637,97 @@ class WooeyViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
             if i.parameter.slug == "multiple_file_choices"
         ]
         self.assertEqual(len(new_files), len(files))
+
+    def test_deactivated_script_is_rejected_anonymously_via_browser(self):
+        script_version = self.without_args
+        script_version.script.is_active = False
+        script_version.script.save(update_fields=["is_active"])
+        url = reverse(
+            "wooey:wooey_script", kwargs={"slug": script_version.script.slug}
+        )
+        data = {
+            "job_name": "deactivated script",
+            "wooey_type": script_version.pk,
+            "wooey_parser": script_version.scriptparser_set.first().pk,
+        }
+
+        with mock.patch.object(settings, "WOOEY_ALLOW_ANONYMOUS", True):
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(url, data=data)
+
+        submission = response.json()
+        self.assertFalse(submission["valid"], submission)
+        self.assertEqual(models.WooeyJob.objects.count(), 0)
+
+    def test_deactivated_version_is_rejected_via_browser(self):
+        script_version = self.without_args
+        script_version.is_active = False
+        script_version.save(update_fields=["is_active"])
+        self.assertTrue(script_version.script.is_active)
+        url = reverse(
+            "wooey:wooey_script", kwargs={"slug": script_version.script.slug}
+        )
+        data = {
+            "job_name": "deactivated script version",
+            "wooey_type": script_version.pk,
+            "wooey_parser": script_version.scriptparser_set.first().pk,
+        }
+
+        self.client.force_login(self.user)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(url, data=data)
+
+        submission = response.json()
+        self.assertFalse(submission["valid"], submission)
+        self.assertEqual(models.WooeyJob.objects.count(), 0)
+
+    def test_html_submission_rejects_inactive_script_group_member(self):
+        script_version = self.without_args
+        script_group = script_version.script.script_group
+        script_group.is_active = False
+        script_group.save()
+        access_group = Group.objects.create(name="inactive script group members")
+        script_group.user_groups.add(access_group)
+        self.user.groups.add(access_group)
+        url = reverse(
+            "wooey:wooey_script",
+            kwargs={"slug": script_version.script.slug},
+        )
+        data = {
+            "job_name": "inactive script group",
+            "wooey_type": script_version.pk,
+            "wooey_parser": script_version.scriptparser_set.first().pk,
+        }
+
+        self.client.force_login(self.user)
+        response = self.client.post(url, data=data)
+
+        submission = response.json()
+        self.assertFalse(submission["valid"], submission)
+        self.assertEqual(models.WooeyJob.objects.count(), 0)
+
+    def test_html_submission_rejects_version_from_a_different_script_slug(self):
+        page_script = self.without_args.script
+        submitted_version = self.command_order_script
+        self.assertNotEqual(page_script.slug, submitted_version.script.slug)
+        url = reverse("wooey:wooey_script", kwargs={"slug": page_script.slug})
+        data = {
+            "job_name": "version from another script",
+            "wooey_type": submitted_version.pk,
+            "wooey_parser": submitted_version.scriptparser_set.first().pk,
+            test_utils.get_subparser_form_slug(submitted_version, "link"):
+                "https://example.test",
+            test_utils.get_subparser_form_slug(submitted_version, "name"):
+                "foreign-script",
+        }
+
+        self.client.force_login(self.user)
+        response = self.client.post(url, data=data)
+
+        submission = response.json()
+        self.assertFalse(submission["valid"], submission)
+        self.assertIn("errors", submission)
+        self.assertEqual(models.WooeyJob.objects.count(), 0)
 
     def test_form_groups(self):
         # Make sure forms groups work to validate
@@ -613,7 +749,7 @@ class WooeyViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
         user = factories.UserFactory()
         user.groups.add(script_group)
         request.user = user
-        response = self.json_view_func(request)
+        response = self.json_view_func(request, slug=script_version.script.slug)
         d = load_JSON_dict(response.content)
         self.assertTrue(d["valid"], d)
 
@@ -824,7 +960,7 @@ class WooeyViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
         }
         request = self.factory.post(url, data=data)
         request.user = self.user
-        response = self.json_view_func(request)
+        response = self.json_view_func(request, slug=script.slug)
         d = load_JSON_dict(response.content)
         self.assertTrue(d["valid"], d)
 
@@ -841,7 +977,7 @@ class WooeyViews(mixins.ScriptFactoryMixin, mixins.FileCleanupMixin, TestCase):
         }
         request = self.factory.post(url, data=data)
         request.user = self.user
-        response = self.json_view_func(request)
+        response = self.json_view_func(request, slug=script.slug)
         d = load_JSON_dict(response.content)
         self.assertFalse(d["valid"], d)
 
